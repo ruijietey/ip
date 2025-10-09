@@ -57,6 +57,12 @@ const StartInterrogation = ({ onNavigate }) => {
   useEffect(() => {
     console.log('Waveform effect triggered:', { isRecording, isPaused, hasAnalyser: !!analyser, hasDataArray: !!dataArray })
     
+    // Stop any existing animation first
+    if (animationFrame) {
+      cancelAnimationFrame(animationFrame)
+      setAnimationFrame(null)
+    }
+    
     if (isRecording && !isPaused) {
       if (analyser && dataArray) {
         console.log('Starting real audio analysis...')
@@ -83,7 +89,7 @@ const StartInterrogation = ({ onNavigate }) => {
               console.log('Audio level:', finalLevel.toFixed(2), 'RMS:', rms.toFixed(2), 'Normalized:', normalizedLevel.toFixed(3))
             }
             
-            // Add to rolling history (update every 5 frames to reduce frequency)
+            // Add to rolling history (update every 5 frames to reduce frequency - about 12 times per second)
             if (frameCount % 5 === 0) {
               setWaveformHistory(prev => {
                 const newHistory = [...prev, finalLevel]
@@ -122,12 +128,15 @@ const StartInterrogation = ({ onNavigate }) => {
             console.log('Mock audio level:', mockLevel.toFixed(2), 'Base:', baseLevel.toFixed(2))
           }
           
-          setWaveformHistory(prev => {
-            const newHistory = [...prev, mockLevel]
-            return newHistory.length > maxHistoryLength 
-              ? newHistory.slice(-maxHistoryLength)
-              : newHistory
-          })
+          // Update mock waveform every 15 frames (about 4 times per second)
+          if (mockFrameCount % 15 === 0) {
+            setWaveformHistory(prev => {
+              const newHistory = [...prev, mockLevel]
+              return newHistory.length > maxHistoryLength 
+                ? newHistory.slice(-maxHistoryLength)
+                : newHistory
+            })
+          }
           
           mockFrameCount++
           setAnimationFrame(requestAnimationFrame(updateMockWaveform))
@@ -227,6 +236,13 @@ const StartInterrogation = ({ onNavigate }) => {
       setIsRecording(false)
       setIsPaused(false)
       
+      // Stop waveform animation immediately
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+        setAnimationFrame(null)
+        console.log('Waveform animation stopped')
+      }
+      
       // Clean up Web Audio API safely
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         try {
@@ -267,6 +283,14 @@ const StartInterrogation = ({ onNavigate }) => {
         mediaRecorderRef.current.pause()
         console.log('Recording paused')
       }
+      
+      // Stop waveform animation when pausing
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+        setAnimationFrame(null)
+        console.log('Waveform animation paused')
+      }
+      
       setIsPaused(true)
     }
   }
