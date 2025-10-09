@@ -43,10 +43,12 @@ class SimpleWebSocketManager:
                 self.disconnect(connection_id)
 
     async def handle_audio_chunk(self, connection_id: str, audio_data: bytes, timestamp: float):
-        print(f"🎵 Received audio chunk: {len(audio_data)} bytes from {connection_id} at {timestamp:.2f}s")
+        print(f"🎵 Backend: handle_audio_chunk called with {len(audio_data)} bytes from {connection_id} at {timestamp:.2f}s")
+        print(f"🎵 Backend: Audio data preview: {audio_data[:20].hex()}...")
         
         # Simulate transcription processing
         if len(audio_data) > 1000:  # Only process substantial chunks
+            print(f"🎵 Backend: Processing substantial audio chunk ({len(audio_data)} bytes)")
             # Mock transcription result
             transcription_result = {
                 "type": "transcription_update",
@@ -54,7 +56,10 @@ class SimpleWebSocketManager:
                 "confidence": 0.85,
                 "timestamp": timestamp
             }
+            print(f"🎵 Backend: Sending transcription update to frontend...")
             await self.send_message(connection_id, transcription_result)
+        else:
+            print(f"🎵 Backend: Skipping small audio chunk ({len(audio_data)} bytes)")
 
     async def finalize_recording(self, connection_id: str):
         print(f"🛑 Finalizing recording for {connection_id}")
@@ -82,9 +87,16 @@ async def simple_websocket_endpoint(websocket: WebSocket, case_id: str, recordin
                     if "bytes" in data:
                         # Handle audio chunk
                         audio_data = data["bytes"]
+                        print(f"🎵 Backend: Received binary data: {len(audio_data)} bytes")
+                        print(f"🎵 Backend: Connection ID: {connection_id}")
+                        print(f"🎵 Backend: Recording session exists: {connection_id in websocket_manager.recording_sessions}")
+                        
                         if connection_id in websocket_manager.recording_sessions:
                             timestamp = (datetime.utcnow() - websocket_manager.recording_sessions[connection_id]["start_time"]).total_seconds()
+                            print(f"🎵 Backend: Processing audio chunk at timestamp: {timestamp:.2f}s")
                             await websocket_manager.handle_audio_chunk(connection_id, audio_data, timestamp)
+                        else:
+                            print(f"🎵 Backend: ERROR - No recording session found for {connection_id}")
                     
                     elif "text" in data:
                         # Handle text messages
