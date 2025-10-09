@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { Square, Pause, Play, Mic, MicOff, ArrowLeft } from 'lucide-react'
+import { useWebSocket } from '../hooks/useWebSocket'
 
 const StartInterrogation = ({ onNavigate }) => {
   const [isRecording, setIsRecording] = useState(false)
@@ -25,6 +26,44 @@ const StartInterrogation = ({ onNavigate }) => {
   // Apple-style waveform data (rolling buffer)
   const [waveformHistory, setWaveformHistory] = useState([])
   const maxHistoryLength = 200 // Number of data points to keep in history
+  
+  // WebSocket and backend integration
+  const [caseId] = useState('39298') // This would come from props in real app
+  const recordingIdRef = useRef(`rec_${Date.now()}`)
+  const [serverTranscript, setServerTranscript] = useState([])
+  const [connectionStatus, setConnectionStatus] = useState('disconnected')
+  const [audioChunksReceived, setAudioChunksReceived] = useState(0)
+  const [lastAudioTime, setLastAudioTime] = useState(null)
+  
+  // WebSocket connection - memoize the URL to prevent re-renders
+  const wsUrl = useMemo(() => 
+    `ws://localhost:8000/ws/audio-stream/${caseId}/${recordingIdRef.current}`,
+    [caseId]
+  )
+  
+  const { isConnected, error, sendMessage, sendBinary, lastMessage } = useWebSocket(
+    wsUrl,
+    {
+      onConnect: (ws) => {
+        console.log('Connected to backend WebSocket')
+        setConnectionStatus('connected')
+      },
+      onDisconnect: (event) => {
+        console.log('Disconnected from backend WebSocket')
+        setConnectionStatus('disconnected')
+      },
+      onMessage: (data) => {
+        console.log('Received from backend:', data)
+        if (data.type === 'transcription_update') {
+          setServerTranscript(prev => [...prev, data.data])
+        }
+      },
+      onError: (error) => {
+        console.error('WebSocket error:', error)
+        setConnectionStatus('error')
+      }
+    }
+  )
 
   // Timer effect for recording duration
   useEffect(() => {
@@ -172,6 +211,14 @@ const StartInterrogation = ({ onNavigate }) => {
       mediaRecorderRef.current.ondataavailable = (event) => {
         console.log('Audio data received:', event.data.size, 'bytes')
         audioChunksRef.current.push(event.data)
+        
+        // Stream audio chunk to backend via WebSocket
+        if (isConnected && event.data.size > 0) {
+          sendBinary(event.data)
+          setAudioChunksReceived(prev => prev + 1)
+          setLastAudioTime(new Date().toLocaleTimeString())
+          console.log('Audio chunk sent to backend')
+        }
       }
 
       mediaRecorderRef.current.onstart = () => {
@@ -235,6 +282,16 @@ const StartInterrogation = ({ onNavigate }) => {
       mediaRecorderRef.current.stop()
       setIsRecording(false)
       setIsPaused(false)
+      
+      // Notify backend that recording is stopping
+      if (isConnected) {
+        sendMessage({
+          type: 'stop_recording',
+          recording_id: recordingId,
+          case_id: caseId
+        })
+        console.log('Stop recording message sent to backend')
+      }
       
       // Stop waveform animation immediately
       if (animationFrame) {
@@ -702,6 +759,34 @@ const StartInterrogation = ({ onNavigate }) => {
           </div>
         </div>
 
+        {/* Connection Status */}
+        <div className="bg-gray-50 rounded-lg p-4 mb-6">
+          <h3 className="text-lg font-semibold mb-3 flex items-center">
+            <div className={`w-3 h-3 rounded-full mr-2 ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
+            Connection Status
+          </h3>
+          <div className="grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <span className="font-medium">WebSocket:</span> 
+              <span className={`ml-2 ${isConnected ? 'text-green-600' : 'text-red-600'}`}>
+                {isConnected ? 'Connected' : 'Disconnected'}
+              </span>
+            </div>
+            <div>
+              <span className="font-medium">Audio Chunks:</span> 
+              <span className="ml-2 text-blue-600">{audioChunksReceived}</span>
+            </div>
+            <div>
+              <span className="font-medium">Last Audio:</span> 
+              <span className="ml-2 text-gray-600">{lastAudioTime || 'None'}</span>
+            </div>
+            <div>
+              <span className="font-medium">Status:</span> 
+              <span className="ml-2 text-gray-600">{connectionStatus}</span>
+            </div>
+          </div>
+        </div>
+
         {/* Live Transcription Display */}
         {liveTranscription && (
           <div>
@@ -726,7 +811,78 @@ const StartInterrogation = ({ onNavigate }) => {
             </div>
 
             <div className="transcript-container" style={{ maxHeight: '300px' }}>
-              {transcript.length === 0 ? (
+              {/* Connection Status */}
+              <div style={{ 
+                marginBottom: '12px', 
+                padding: '8px', 
+                borderRadius: '4px',
+                backgroundColor: connectionStatus === 'connected' ? '#d1fae5' : 
+                                connectionStatus === 'error' ? '#fef2f2' : '#f3f4f6',
+                color: connectionStatus === 'connected' ? '#065f46' : 
+                       connectionStatus === 'error' ? '#dc2626' : '#6b7280',
+                fontSize: '12px',
+                fontWeight: '500'
+              }}>
+                Backend: {connectionStatus === 'connected' ? 'Connected' : 
+                         connectionStatus === 'error' ? 'Error' : 'Disconnected'}
+                {error && ` - ${error}`}
+              </div>
+
+              {/* Server Transcription (Real-time from backend) */}
+              {serverTranscript.length > 0 && (
+                <div style={{ marginBottom: '16px' }}>
+                  <h3 style={{ fontSize: '14px', fontWeight: '600', color: '#374151', marginBottom: '8px' }}>
+                    Server Transcription (Real-time)
+                  </h3>
+                  {serverTranscript.map((entry, index) => (
+                    <div 
+                      key={`server-${index}`}
+                      className={`transcript-entry speaker-${entry.speaker === 'Andi Saputra' ? '1' : '2'}`}
+                      style={{ borderLeftColor: '#10b981' }}
+                    >
+                      <div className="speaker-name">
+                        {entry.speaker}
+                        <span className="timestamp">[{formatTime(entry.timestamp)}]</span>
+                        <span style={{ 
+                          fontSize: '10px', 
+                          color: '#6b7280', 
+                          marginLeft: '8px',
+                          background: '#e5e7eb',
+                          padding: '2px 4px',
+                          borderRadius: '2px'
+                        }}>
+                          {Math.round(entry.confidence * 100)}%
+                        </span>
+                      </div>
+                      <div className="transcript-text">{entry.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Local Mock Transcription (Fallback) */}
+              {transcript.length > 0 && (
+                <div>
+                  <h3 style={{ fontSize: '14px', fontWeight: '600', color: '#374151', marginBottom: '8px' }}>
+                    Local Transcription (Mock)
+                  </h3>
+                  {transcript.map((entry) => (
+                    <div 
+                      key={entry.id}
+                      className={`transcript-entry speaker-${entry.speaker === 'Andi Saputra' ? '1' : '2'}`}
+                    >
+                      <div className="speaker-name">
+                        {entry.speaker}
+                        <span className="timestamp">[{entry.timeFormatted}]</span>
+                      </div>
+                      <div className="transcript-text">{entry.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* No transcription message */}
+              {transcript.length === 0 && serverTranscript.length === 0 && (
                 <div style={{ 
                   textAlign: 'center', 
                   color: '#6b7280', 
@@ -735,19 +891,6 @@ const StartInterrogation = ({ onNavigate }) => {
                 }}>
                   {isRecording ? 'Listening for speech...' : 'Start recording to see live transcription'}
                 </div>
-              ) : (
-                transcript.map((entry) => (
-                  <div 
-                    key={entry.id}
-                    className={`transcript-entry speaker-${entry.speaker === 'Andi Saputra' ? '1' : '2'}`}
-                  >
-                    <div className="speaker-name">
-                      {entry.speaker}
-                      <span className="timestamp">[{entry.timeFormatted}]</span>
-                    </div>
-                    <div className="transcript-text">{entry.text}</div>
-                  </div>
-                ))
               )}
             </div>
           </div>
