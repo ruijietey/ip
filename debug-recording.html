@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Recording Debug Test</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        button { padding: 10px 20px; margin: 10px; font-size: 16px; }
+        .status { margin: 10px 0; padding: 10px; background: #f0f0f0; }
+        .log { background: #000; color: #0f0; padding: 10px; height: 200px; overflow-y: auto; }
+    </style>
+</head>
+<body>
+    <h1>Recording Debug Test</h1>
+    
+    <div class="status">
+        <div>Status: <span id="status">Not recording</span></div>
+        <div>Time: <span id="time">00:00</span></div>
+        <div>Audio Chunks: <span id="chunks">0</span></div>
+    </div>
+    
+    <button id="startBtn">Start Recording</button>
+    <button id="stopBtn" disabled>Stop Recording</button>
+    <button id="pauseBtn" disabled>Pause</button>
+    <button id="resumeBtn" disabled>Resume</button>
+    
+    <div class="log" id="log"></div>
+    
+    <script>
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let isRecording = false;
+        let isPaused = false;
+        let startTime = 0;
+        let timerInterval = null;
+        
+        const log = (message) => {
+            const logDiv = document.getElementById('log');
+            const time = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `[${time}] ${message}<br>`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+            console.log(message);
+        };
+        
+        const updateStatus = () => {
+            document.getElementById('status').textContent = isRecording ? (isPaused ? 'Paused' : 'Recording') : 'Not recording';
+        };
+        
+        const updateTime = () => {
+            if (isRecording && !isPaused) {
+                const elapsed = Math.floor((Date.now() - startTime) / 1000);
+                const mins = Math.floor(elapsed / 60);
+                const secs = elapsed % 60;
+                document.getElementById('time').textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+            }
+        };
+        
+        const updateChunks = () => {
+            document.getElementById('chunks').textContent = audioChunks.length;
+        };
+        
+        document.getElementById('startBtn').onclick = async () => {
+            try {
+                log('Requesting microphone access...');
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                log('Microphone access granted');
+                
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
+                
+                mediaRecorder.ondataavailable = (event) => {
+                    log(`Audio data received: ${event.data.size} bytes`);
+                    audioChunks.push(event.data);
+                    updateChunks();
+                };
+                
+                mediaRecorder.onstart = () => {
+                    log('MediaRecorder started');
+                    isRecording = true;
+                    isPaused = false;
+                    startTime = Date.now();
+                    updateStatus();
+                    
+                    // Start timer
+                    timerInterval = setInterval(updateTime, 1000);
+                    
+                    // Update buttons
+                    document.getElementById('startBtn').disabled = true;
+                    document.getElementById('stopBtn').disabled = false;
+                    document.getElementById('pauseBtn').disabled = false;
+                };
+                
+                mediaRecorder.onstop = () => {
+                    log('MediaRecorder stopped');
+                    isRecording = false;
+                    isPaused = false;
+                    updateStatus();
+                    
+                    // Stop timer
+                    if (timerInterval) {
+                        clearInterval(timerInterval);
+                        timerInterval = null;
+                    }
+                    
+                    // Update buttons
+                    document.getElementById('startBtn').disabled = false;
+                    document.getElementById('stopBtn').disabled = true;
+                    document.getElementById('pauseBtn').disabled = true;
+                    document.getElementById('resumeBtn').disabled = true;
+                    
+                    // Stop all tracks
+                    stream.getTracks().forEach(track => {
+                        log(`Stopping track: ${track.kind}`);
+                        track.stop();
+                    });
+                };
+                
+                mediaRecorder.onpause = () => {
+                    log('MediaRecorder paused');
+                    isPaused = true;
+                    updateStatus();
+                    
+                    // Update buttons
+                    document.getElementById('pauseBtn').disabled = true;
+                    document.getElementById('resumeBtn').disabled = false;
+                };
+                
+                mediaRecorder.onresume = () => {
+                    log('MediaRecorder resumed');
+                    isPaused = false;
+                    updateStatus();
+                    
+                    // Update buttons
+                    document.getElementById('pauseBtn').disabled = false;
+                    document.getElementById('resumeBtn').disabled = true;
+                };
+                
+                mediaRecorder.onerror = (event) => {
+                    log(`MediaRecorder error: ${event.error}`);
+                };
+                
+                log('Starting MediaRecorder...');
+                mediaRecorder.start();
+                
+            } catch (error) {
+                log(`Error: ${error.message}`);
+                alert(`Could not access microphone: ${error.message}`);
+            }
+        };
+        
+        document.getElementById('stopBtn').onclick = () => {
+            if (mediaRecorder && isRecording) {
+                log('Stopping recording...');
+                mediaRecorder.stop();
+            }
+        };
+        
+        document.getElementById('pauseBtn').onclick = () => {
+            if (mediaRecorder && isRecording && !isPaused) {
+                log('Pausing recording...');
+                mediaRecorder.pause();
+            }
+        };
+        
+        document.getElementById('resumeBtn').onclick = () => {
+            if (mediaRecorder && isRecording && isPaused) {
+                log('Resuming recording...');
+                mediaRecorder.resume();
+            }
+        };
+        
+        // Check browser support
+        log('Checking browser support...');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            log('ERROR: getUserMedia not supported');
+        } else {
+            log('getUserMedia supported');
+        }
+        
+        if (!window.MediaRecorder) {
+            log('ERROR: MediaRecorder not supported');
+        } else {
+            log('MediaRecorder supported');
+        }
+        
+        // Check for HTTPS
+        if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+            log('WARNING: Recording requires HTTPS (except on localhost)');
+        } else {
+            log('HTTPS check passed');
+        }
+    </script>
+</body>
+</html>
