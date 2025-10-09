@@ -13,76 +13,284 @@ const StartInterrogation = ({ onNavigate }) => {
   const audioChunksRef = useRef([])
   const intervalRef = useRef(null)
   const waveformRef = useRef(null)
+  const audioContextRef = useRef(null)
 
-  // Mock waveform data for visualization
+  // Real audio analysis for waveform visualization
   const [waveformData, setWaveformData] = useState([])
+  const [audioContext, setAudioContext] = useState(null)
+  const [analyser, setAnalyser] = useState(null)
+  const [dataArray, setDataArray] = useState(null)
+  const [animationFrame, setAnimationFrame] = useState(null)
+  
+  // Apple-style waveform data (rolling buffer)
+  const [waveformHistory, setWaveformHistory] = useState([])
+  const maxHistoryLength = 200 // Number of data points to keep in history
 
+  // Timer effect for recording duration
   useEffect(() => {
     if (isRecording && !isPaused) {
+      console.log('Starting timer...')
       intervalRef.current = setInterval(() => {
-        setRecordingTime(prev => prev + 1)
-        // Generate mock waveform data
-        setWaveformData(prev => [...prev, Math.random() * 100])
-      }, 100)
+        setRecordingTime(prev => {
+          const newTime = prev + 1
+          console.log('Timer tick:', newTime)
+          return newTime
+        })
+      }, 1000)
     } else {
       if (intervalRef.current) {
+        console.log('Clearing timer...')
         clearInterval(intervalRef.current)
+        intervalRef.current = null
       }
     }
 
     return () => {
       if (intervalRef.current) {
         clearInterval(intervalRef.current)
+        intervalRef.current = null
       }
     }
   }, [isRecording, isPaused])
 
+  // Real-time audio analysis for Apple-style waveform visualization
+  useEffect(() => {
+    console.log('Waveform effect triggered:', { isRecording, isPaused, hasAnalyser: !!analyser, hasDataArray: !!dataArray })
+    
+    // Stop any existing animation first
+    if (animationFrame) {
+      cancelAnimationFrame(animationFrame)
+      setAnimationFrame(null)
+    }
+    
+    if (isRecording && !isPaused) {
+      if (analyser && dataArray) {
+        console.log('Starting real audio analysis...')
+        // Real audio analysis
+        let frameCount = 0
+        const updateWaveform = () => {
+          if (analyser && dataArray) {
+            analyser.getByteFrequencyData(dataArray)
+            
+            // Calculate more sensitive audio level
+            // Use RMS (Root Mean Square) for better sensitivity to sound variations
+            const rms = Math.sqrt(dataArray.reduce((sum, value) => sum + value * value, 0) / dataArray.length)
+            
+            // Apply exponential scaling for more dramatic visual response
+            const normalizedLevel = rms / 255
+            const exponentialLevel = Math.pow(normalizedLevel, 0.5) // Square root for more sensitivity
+            const scaledLevel = Math.min(100, exponentialLevel * 150) // Multiply by 150 for more visual impact
+            
+            // Add minimum threshold to make quiet sounds more visible
+            const finalLevel = Math.max(scaledLevel, 5) // Minimum 5% height for any sound
+            
+            // Debug logging every 30 frames (about every 0.5 seconds at 60fps)
+            if (frameCount % 30 === 0) {
+              console.log('Audio level:', finalLevel.toFixed(2), 'RMS:', rms.toFixed(2), 'Normalized:', normalizedLevel.toFixed(3))
+            }
+            
+            // Add to rolling history (update every 5 frames to reduce frequency - about 12 times per second)
+            if (frameCount % 5 === 0) {
+              setWaveformHistory(prev => {
+                const newHistory = [...prev, finalLevel]
+                // Keep only the last maxHistoryLength points
+                const finalHistory = newHistory.length > maxHistoryLength 
+                  ? newHistory.slice(-maxHistoryLength)
+                  : newHistory
+                
+                // Debug logging every 60 frames (about every 1 second)
+                if (frameCount % 60 === 0) {
+                  console.log('Waveform history length:', finalHistory.length, 'Latest level:', finalLevel.toFixed(2))
+                }
+                
+                return finalHistory
+              })
+            }
+            
+            frameCount++
+            setAnimationFrame(requestAnimationFrame(updateWaveform))
+          }
+        }
+        
+        updateWaveform()
+      } else {
+        console.log('Starting mock waveform (no analyser)...')
+        // Fallback: generate mock waveform data when Web Audio API is not available
+        let mockFrameCount = 0
+        const updateMockWaveform = () => {
+          // Create more dramatic mock levels with varying patterns
+          const baseLevel = Math.random() * 80 + 20 // 20-100 range
+          const variation = Math.sin(mockFrameCount * 0.1) * 30 // Sine wave variation
+          const mockLevel = Math.max(10, Math.min(100, baseLevel + variation)) // 10-100 range
+          
+          // Debug logging every 30 frames
+          if (mockFrameCount % 30 === 0) {
+            console.log('Mock audio level:', mockLevel.toFixed(2), 'Base:', baseLevel.toFixed(2))
+          }
+          
+          // Update mock waveform every 15 frames (about 4 times per second)
+          if (mockFrameCount % 15 === 0) {
+            setWaveformHistory(prev => {
+              const newHistory = [...prev, mockLevel]
+              return newHistory.length > maxHistoryLength 
+                ? newHistory.slice(-maxHistoryLength)
+                : newHistory
+            })
+          }
+          
+          mockFrameCount++
+          setAnimationFrame(requestAnimationFrame(updateMockWaveform))
+        }
+        
+        updateMockWaveform()
+      }
+    } else {
+      console.log('Stopping waveform animation...')
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+        setAnimationFrame(null)
+      }
+    }
+
+    return () => {
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+      }
+    }
+  }, [isRecording, isPaused, analyser, dataArray, maxHistoryLength])
+
   const startRecording = async () => {
     try {
+      console.log('Starting recording...')
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      console.log('Microphone access granted')
+      
+      // Set up MediaRecorder first
       mediaRecorderRef.current = new MediaRecorder(stream)
       audioChunksRef.current = []
 
       mediaRecorderRef.current.ondataavailable = (event) => {
+        console.log('Audio data received:', event.data.size, 'bytes')
         audioChunksRef.current.push(event.data)
       }
 
+      mediaRecorderRef.current.onstart = () => {
+        console.log('MediaRecorder started')
+      }
+
+      mediaRecorderRef.current.onstop = () => {
+        console.log('MediaRecorder stopped')
+      }
+
+      // Start recording
       mediaRecorderRef.current.start()
+      console.log('Setting recording state...')
       setIsRecording(true)
       setIsPaused(false)
       setRecordingTime(0)
       setWaveformData([])
+      setWaveformHistory([]) // Clear waveform history for new recording
+      console.log('Recording state set, isRecording should be true')
+      
+      // Set up Web Audio API for visualization (after MediaRecorder is working)
+      try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+        const analyserNode = audioCtx.createAnalyser()
+        const source = audioCtx.createMediaStreamSource(stream)
+        
+        // Configure analyser for more sensitive visualization
+        analyserNode.fftSize = 512 // Higher resolution for better sensitivity
+        analyserNode.smoothingTimeConstant = 0.3 // Less smoothing for more responsive visualization
+        analyserNode.minDecibels = -100 // Lower threshold to catch quieter sounds
+        analyserNode.maxDecibels = -30 // Higher ceiling for better range
+        
+        // Connect audio source to analyser
+        source.connect(analyserNode)
+        
+        // Create data array for frequency analysis
+        const bufferLength = analyserNode.frequencyBinCount
+        const dataArray = new Uint8Array(bufferLength)
+        
+        // Store references
+        audioContextRef.current = audioCtx
+        setAudioContext(audioCtx)
+        setAnalyser(analyserNode)
+        setDataArray(dataArray)
+        
+        console.log('Web Audio API setup complete')
+      } catch (audioError) {
+        console.warn('Web Audio API setup failed, continuing without visualization:', audioError)
+        // Continue without visualization if Web Audio API fails
+      }
+      
     } catch (error) {
       console.error('Error starting recording:', error)
-      alert('Could not access microphone. Please check permissions.')
+      alert(`Could not access microphone: ${error.message}`)
     }
   }
 
   const stopRecording = () => {
+    console.log('Stopping recording...')
     if (mediaRecorderRef.current && isRecording) {
       mediaRecorderRef.current.stop()
       setIsRecording(false)
       setIsPaused(false)
       
+      // Stop waveform animation immediately
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+        setAnimationFrame(null)
+        console.log('Waveform animation stopped')
+      }
+      
+      // Clean up Web Audio API safely
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        try {
+          audioContextRef.current.close()
+          console.log('AudioContext closed successfully')
+        } catch (error) {
+          console.warn('Error closing AudioContext:', error)
+        }
+        audioContextRef.current = null
+        setAudioContext(null)
+      }
+      setAnalyser(null)
+      setDataArray(null)
+      
       // Stop all audio tracks
       if (mediaRecorderRef.current.stream) {
-        mediaRecorderRef.current.stream.getTracks().forEach(track => track.stop())
+        mediaRecorderRef.current.stream.getTracks().forEach(track => {
+          console.log('Stopping audio track:', track.kind)
+          track.stop()
+        })
       }
+      console.log('Recording stopped successfully')
     }
   }
 
   const togglePause = () => {
+    console.log('Toggle pause, current state:', isPaused, 'MediaRecorder state:', mediaRecorderRef.current?.state)
     if (isPaused) {
       // Resume recording
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
         mediaRecorderRef.current.resume()
+        console.log('Recording resumed')
       }
       setIsPaused(false)
     } else {
       // Pause recording
       if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
         mediaRecorderRef.current.pause()
+        console.log('Recording paused')
       }
+      
+      // Stop waveform animation when pausing
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+        setAnimationFrame(null)
+        console.log('Waveform animation paused')
+      }
+      
       setIsPaused(true)
     }
   }
@@ -126,6 +334,28 @@ const StartInterrogation = ({ onNavigate }) => {
       addTranscriptEntry(currentSpeaker, randomText)
     }
   }, [isRecording, liveTranscription, currentSpeaker, recordingTime])
+
+  // Cleanup effect for component unmount only
+  useEffect(() => {
+    return () => {
+      console.log('Component unmounting, cleaning up...')
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        try {
+          audioContextRef.current.close()
+          console.log('AudioContext closed on unmount')
+        } catch (error) {
+          console.warn('Error closing AudioContext on unmount:', error)
+        }
+        audioContextRef.current = null
+      }
+      if (animationFrame) {
+        cancelAnimationFrame(animationFrame)
+      }
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+      }
+    }
+  }, []) // Empty dependency array - only run on mount/unmount
 
   const handleFinishRecording = () => {
     stopRecording()
@@ -213,39 +443,159 @@ const StartInterrogation = ({ onNavigate }) => {
             </div>
           </div>
 
-          {/* Waveform Visualization */}
+          {/* Apple-Style Waveform Visualization */}
           <div 
             ref={waveformRef}
             className="waveform"
             style={{ 
               height: '80px',
+              position: 'relative',
+              overflow: 'hidden',
+              background: 'linear-gradient(90deg, #f8fafc 0%, #f1f5f9 100%)',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
               display: 'flex',
-              alignItems: 'end',
-              gap: '2px',
-              padding: '8px'
+              alignItems: 'center',
+              justifyContent: 'center'
             }}
           >
-            {waveformData.map((height, index) => (
-              <div
-                key={index}
-                className="waveform-bar"
-                style={{
-                  width: '4px',
-                  height: `${height}%`,
-                  minHeight: '4px'
-                }}
-              />
-            ))}
+            {/* Center line indicator */}
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '0',
+                width: '2px',
+                height: '100%',
+                backgroundColor: isRecording ? '#ef4444' : '#d1d5db',
+                transform: 'translateX(-50%)',
+                zIndex: 10,
+                boxShadow: isRecording ? '0 0 8px rgba(239, 68, 68, 0.5)' : 'none'
+              }}
+            />
+            
+            {/* Waveform bars container */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                height: '100%',
+                width: '100%',
+                position: 'relative',
+                padding: '0 8px'
+              }}
+            >
+              {waveformHistory.length > 0 ? (
+                waveformHistory.map((level, index) => {
+                  const isCurrent = index === waveformHistory.length - 1
+                  const distanceFromCenter = Math.abs(index - (waveformHistory.length - 1))
+                  const opacity = Math.max(0.3, 1 - (distanceFromCenter / 50)) // Fade older data
+                  
+                  return (
+                    <div
+                      key={index}
+                      style={{
+                        position: 'absolute',
+                        left: `${50 + (index - (waveformHistory.length - 1)) * 2}%`, // Position relative to center
+                        transform: 'translateX(-50%)',
+                        width: '3px', // Slightly wider for better visibility
+                        height: `${Math.max(8, level)}%`, // Minimum 8px height for better visibility
+                        minHeight: '8px',
+                        background: isCurrent 
+                          ? `linear-gradient(180deg, #ef4444 0%, #dc2626 100%)` // Red for current
+                          : isRecording 
+                            ? `linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%)` // Blue for history
+                            : '#e5e7eb',
+                        borderRadius: '2px', // More rounded for better appearance
+                        opacity: Math.max(0.4, opacity), // Higher minimum opacity
+                        transition: isCurrent ? 'none' : 'height 0.05s ease-out', // Faster transition
+                        zIndex: isCurrent ? 5 : 1,
+                        boxShadow: isCurrent 
+                          ? '0 0 4px rgba(239, 68, 68, 0.6)' // Glow effect for current bar
+                          : level > 50 
+                            ? '0 0 2px rgba(59, 130, 246, 0.4)' // Subtle glow for high levels
+                            : 'none'
+                      }}
+                    />
+                  )
+                })
+              ) : (
+                // Show placeholder when not recording
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    width: '2px',
+                    height: '20%',
+                    background: '#e5e7eb',
+                    borderRadius: '1px'
+                  }}
+                />
+              )}
+            </div>
+            
+            {/* Recording indicator and sensitivity meter */}
             {isRecording && (
               <div
-                className="waveform-bar"
                 style={{
-                  width: '4px',
-                  height: '60%',
-                  backgroundColor: '#ef4444',
-                  animation: 'pulse 0.5s ease-in-out infinite'
+                  position: 'absolute',
+                  top: '8px',
+                  right: '8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '12px',
+                  color: '#ef4444',
+                  fontWeight: '600'
                 }}
-              />
+              >
+                <div
+                  style={{
+                    width: '6px',
+                    height: '6px',
+                    backgroundColor: '#ef4444',
+                    borderRadius: '50%',
+                    animation: 'pulse 1s ease-in-out infinite'
+                  }}
+                />
+                LIVE
+                
+                {/* Sensitivity meter */}
+                {waveformHistory.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10px',
+                      color: '#6b7280'
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '20px',
+                        height: '4px',
+                        backgroundColor: '#e5e7eb',
+                        borderRadius: '2px',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.min(100, waveformHistory[waveformHistory.length - 1] || 0)}%`,
+                          height: '100%',
+                          backgroundColor: waveformHistory[waveformHistory.length - 1] > 50 
+                            ? '#ef4444' 
+                            : '#3b82f6',
+                          transition: 'width 0.1s ease-out'
+                        }}
+                      />
+                    </div>
+                    <span>{Math.round(waveformHistory[waveformHistory.length - 1] || 0)}%</span>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -342,6 +692,12 @@ const StartInterrogation = ({ onNavigate }) => {
               fontFamily: 'monospace'
             }}>
               {formatTime(recordingTime)}
+            </div>
+            <div style={{ 
+              fontSize: '12px', 
+              color: '#6b7280',
+              marginTop: '4px'
+            }}>
             </div>
           </div>
         </div>
