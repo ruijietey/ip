@@ -21,7 +21,8 @@ export const useWebSocket = (url, options = {}) => {
       const ws = new WebSocket(url)
       
       ws.onopen = () => {
-        console.log('WebSocket connected:', url)
+        console.log('🎵 WebSocket Hook: WebSocket connected successfully:', url)
+        console.log('🎵 WebSocket Hook: ReadyState after open:', ws.readyState)
         setIsConnected(true)
         setError(null)
         reconnectAttempts.current = 0
@@ -54,7 +55,8 @@ export const useWebSocket = (url, options = {}) => {
       }
 
       ws.onclose = (event) => {
-        console.log('WebSocket disconnected:', event.code, event.reason)
+        console.log('🎵 WebSocket Hook: WebSocket disconnected:', event.code, event.reason)
+        console.log('🎵 WebSocket Hook: Was clean close:', event.wasClean)
         setIsConnected(false)
         
         // Clear ping interval
@@ -79,7 +81,8 @@ export const useWebSocket = (url, options = {}) => {
       }
 
       ws.onerror = (error) => {
-        console.error('WebSocket error:', error)
+        console.error('🎵 WebSocket Hook: WebSocket error:', error)
+        console.log('🎵 WebSocket Hook: ReadyState during error:', ws.readyState)
         setError('WebSocket connection error')
         
         if (options.onError) {
@@ -127,10 +130,17 @@ export const useWebSocket = (url, options = {}) => {
   }, [socket])
 
   const sendBinary = useCallback((data) => {
+    console.log('🎵 WebSocket Hook: sendBinary called with data size:', data.size || data.byteLength || 'unknown')
+    console.log('🎵 WebSocket Hook: Socket exists:', !!socket)
+    console.log('🎵 WebSocket Hook: Socket readyState:', socket?.readyState)
+    console.log('🎵 WebSocket Hook: WebSocket.OPEN constant:', WebSocket.OPEN)
+    
     if (socket && socket.readyState === WebSocket.OPEN) {
+      console.log('🎵 WebSocket Hook: Sending binary data...')
       socket.send(data)
+      console.log('🎵 WebSocket Hook: Binary data sent successfully')
     } else {
-      console.warn('WebSocket is not connected. Cannot send binary data')
+      console.warn('🎵 WebSocket Hook: WebSocket is not connected. Cannot send binary data')
     }
   }, [socket])
 

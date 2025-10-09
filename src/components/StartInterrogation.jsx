@@ -15,6 +15,7 @@ const StartInterrogation = ({ onNavigate }) => {
   const intervalRef = useRef(null)
   const waveformRef = useRef(null)
   const audioContextRef = useRef(null)
+  const dataRequestIntervalRef = useRef(null)
 
   // Real audio analysis for waveform visualization
   const [waveformData, setWaveformData] = useState([])
@@ -55,7 +56,12 @@ const StartInterrogation = ({ onNavigate }) => {
       onMessage: (data) => {
         console.log('Received from backend:', data)
         if (data.type === 'transcription_update') {
-          setServerTranscript(prev => [...prev, data.data])
+          setServerTranscript(prev => [...prev, {
+            speaker: 'Andi Saputra',
+            text: data.text,
+            confidence: data.confidence,
+            timestamp: data.timestamp
+          }])
         }
       },
       onError: (error) => {
@@ -204,20 +210,40 @@ const StartInterrogation = ({ onNavigate }) => {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       console.log('Microphone access granted')
       
-      // Set up MediaRecorder first
-      mediaRecorderRef.current = new MediaRecorder(stream)
+      // Set up MediaRecorder first with options for frequent data chunks
+      const options = {
+        mimeType: 'audio/webm;codecs=opus',
+        audioBitsPerSecond: 128000
+      }
+      
+      mediaRecorderRef.current = new MediaRecorder(stream, options)
       audioChunksRef.current = []
 
       mediaRecorderRef.current.ondataavailable = (event) => {
-        console.log('Audio data received:', event.data.size, 'bytes')
+        console.log('🎵 Frontend: Audio data received:', event.data.size, 'bytes')
+        console.log('🎵 Frontend: WebSocket connected?', isConnected)
+        console.log('🎵 Frontend: WebSocket readyState:', sendBinary ? 'sendBinary available' : 'sendBinary not available')
+        
         audioChunksRef.current.push(event.data)
         
         // Stream audio chunk to backend via WebSocket
         if (isConnected && event.data.size > 0) {
-          sendBinary(event.data)
-          setAudioChunksReceived(prev => prev + 1)
-          setLastAudioTime(new Date().toLocaleTimeString())
-          console.log('Audio chunk sent to backend')
+          console.log('🎵 Frontend: Sending audio chunk to backend...')
+          console.log('🎵 Frontend: WebSocket state before send:', sendBinary ? 'sendBinary available' : 'sendBinary not available')
+          
+          // Add a small delay to let WebSocket connection stabilize
+          setTimeout(() => {
+            if (isConnected) {
+              sendBinary(event.data)
+              setAudioChunksReceived(prev => prev + 1)
+              setLastAudioTime(new Date().toLocaleTimeString())
+              console.log('🎵 Frontend: Audio chunk sent to backend successfully')
+            } else {
+              console.log('🎵 Frontend: WebSocket disconnected before sending chunk')
+            }
+          }, 100) // Small delay to let connection stabilize
+        } else {
+          console.log('🎵 Frontend: NOT sending audio chunk - isConnected:', isConnected, 'size:', event.data.size)
         }
       }
 
@@ -229,8 +255,15 @@ const StartInterrogation = ({ onNavigate }) => {
         console.log('MediaRecorder stopped')
       }
 
-      // Start recording
-      mediaRecorderRef.current.start()
+      // Start recording with frequent data chunks for real-time streaming
+      try {
+        mediaRecorderRef.current.start(100) // Request data every 100ms
+        console.log('MediaRecorder started with 100ms timeslice')
+      } catch (error) {
+        console.log('MediaRecorder start with timeslice failed, trying without:', error)
+        mediaRecorderRef.current.start() // Fallback without timeslice
+        console.log('MediaRecorder started without timeslice')
+      }
       console.log('Setting recording state...')
       setIsRecording(true)
       setIsPaused(false)
@@ -238,6 +271,24 @@ const StartInterrogation = ({ onNavigate }) => {
       setWaveformData([])
       setWaveformHistory([]) // Clear waveform history for new recording
       console.log('Recording state set, isRecording should be true')
+      
+      // Set up interval to request data chunks every 200ms as backup
+      // Add a small delay to let WebSocket connection stabilize
+      setTimeout(() => {
+        const dataRequestInterval = setInterval(() => {
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+            try {
+              mediaRecorderRef.current.requestData()
+              console.log('🎵 Frontend: Requested data chunk from MediaRecorder')
+            } catch (error) {
+              console.log('🎵 Frontend: Error requesting data:', error)
+            }
+          }
+        }, 200)
+        
+        // Store interval reference for cleanup
+        dataRequestIntervalRef.current = dataRequestInterval
+      }, 1000) // Wait 1 second before starting data requests
       
       // Set up Web Audio API for visualization (after MediaRecorder is working)
       try {
@@ -287,7 +338,7 @@ const StartInterrogation = ({ onNavigate }) => {
       if (isConnected) {
         sendMessage({
           type: 'stop_recording',
-          recording_id: recordingId,
+          recording_id: recordingIdRef.current,
           case_id: caseId
         })
         console.log('Stop recording message sent to backend')
@@ -298,6 +349,13 @@ const StartInterrogation = ({ onNavigate }) => {
         cancelAnimationFrame(animationFrame)
         setAnimationFrame(null)
         console.log('Waveform animation stopped')
+      }
+      
+      // Clear data request interval
+      if (dataRequestIntervalRef.current) {
+        clearInterval(dataRequestIntervalRef.current)
+        dataRequestIntervalRef.current = null
+        console.log('Data request interval cleared')
       }
       
       // Clean up Web Audio API safely
@@ -346,6 +404,13 @@ const StartInterrogation = ({ onNavigate }) => {
         cancelAnimationFrame(animationFrame)
         setAnimationFrame(null)
         console.log('Waveform animation paused')
+      }
+      
+      // Pause data request interval when pausing
+      if (dataRequestIntervalRef.current) {
+        clearInterval(dataRequestIntervalRef.current)
+        dataRequestIntervalRef.current = null
+        console.log('Data request interval paused')
       }
       
       setIsPaused(true)
@@ -834,7 +899,7 @@ const StartInterrogation = ({ onNavigate }) => {
                   <h3 style={{ fontSize: '14px', fontWeight: '600', color: '#374151', marginBottom: '8px' }}>
                     Server Transcription (Real-time)
                   </h3>
-                  {serverTranscript.map((entry, index) => (
+                  {serverTranscript.filter(entry => entry && entry.speaker).map((entry, index) => (
                     <div 
                       key={`server-${index}`}
                       className={`transcript-entry speaker-${entry.speaker === 'Andi Saputra' ? '1' : '2'}`}
