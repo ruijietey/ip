@@ -824,34 +824,6 @@ const StartInterrogation = ({ onNavigate }) => {
           </div>
         </div>
 
-        {/* Connection Status */}
-        <div className="bg-gray-50 rounded-lg p-4 mb-6">
-          <h3 className="text-lg font-semibold mb-3 flex items-center">
-            <div className={`w-3 h-3 rounded-full mr-2 ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-            Connection Status
-          </h3>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <span className="font-medium">WebSocket:</span> 
-              <span className={`ml-2 ${isConnected ? 'text-green-600' : 'text-red-600'}`}>
-                {isConnected ? 'Connected' : 'Disconnected'}
-              </span>
-            </div>
-            <div>
-              <span className="font-medium">Audio Chunks:</span> 
-              <span className="ml-2 text-blue-600">{audioChunksReceived}</span>
-            </div>
-            <div>
-              <span className="font-medium">Last Audio:</span> 
-              <span className="ml-2 text-gray-600">{lastAudioTime || 'None'}</span>
-            </div>
-            <div>
-              <span className="font-medium">Status:</span> 
-              <span className="ml-2 text-gray-600">{connectionStatus}</span>
-            </div>
-          </div>
-        </div>
-
         {/* Live Transcription Display */}
         {liveTranscription && (
           <div>
@@ -876,7 +848,6 @@ const StartInterrogation = ({ onNavigate }) => {
             </div>
 
             <div className="transcript-container" style={{ maxHeight: '300px' }}>
-              {/* Connection Status */}
               <div style={{ 
                 marginBottom: '12px', 
                 padding: '8px', 
