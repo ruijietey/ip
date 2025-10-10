@@ -1,4 +1,9 @@
 node_modules
+uploads/*
+backend/uploads/*
+backend/__pycache__/*
+backend/venv/*
+
 .env
 .env.local
 .env.development.local

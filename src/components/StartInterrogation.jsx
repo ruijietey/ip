@@ -327,22 +327,12 @@ const StartInterrogation = ({ onNavigate }) => {
     }
   }
 
-  const stopRecording = () => {
+  const stopRecording = async () => {
     console.log('Stopping recording...')
     if (mediaRecorderRef.current && isRecording) {
       mediaRecorderRef.current.stop()
       setIsRecording(false)
       setIsPaused(false)
-      
-      // Notify backend that recording is stopping
-      if (isConnected) {
-        sendMessage({
-          type: 'stop_recording',
-          recording_id: recordingIdRef.current,
-          case_id: caseId
-        })
-        console.log('Stop recording message sent to backend')
-      }
       
       // Stop waveform animation immediately
       if (animationFrame) {
@@ -356,6 +346,31 @@ const StartInterrogation = ({ onNavigate }) => {
         clearInterval(dataRequestIntervalRef.current)
         dataRequestIntervalRef.current = null
         console.log('Data request interval cleared')
+      }
+      
+      // Create audio blob from collected chunks and upload
+      if (audioChunksRef.current.length > 0) {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' })
+        console.log('Audio blob created:', audioBlob.size, 'bytes')
+        
+        try {
+          // Upload audio file to backend
+          await uploadAudioFile(audioBlob)
+          console.log('Audio file uploaded successfully')
+        } catch (error) {
+          console.error('Failed to upload audio file:', error)
+          // Continue with cleanup even if upload fails
+        }
+      }
+      
+      // Notify backend that recording is stopping
+      if (isConnected) {
+        sendMessage({
+          type: 'stop_recording',
+          recording_id: recordingIdRef.current,
+          case_id: caseId
+        })
+        console.log('Stop recording message sent to backend')
       }
       
       // Clean up Web Audio API safely
@@ -479,8 +494,36 @@ const StartInterrogation = ({ onNavigate }) => {
     }
   }, []) // Empty dependency array - only run on mount/unmount
 
-  const handleFinishRecording = () => {
-    stopRecording()
+  // Function to upload audio file to backend
+  const uploadAudioFile = async (audioBlob) => {
+    try {
+      const formData = new FormData()
+      formData.append('audio', audioBlob, `recording_${recordingIdRef.current}.webm`)
+      formData.append('case_id', caseId)
+      formData.append('recording_id', recordingIdRef.current)
+      formData.append('duration', recordingTime)
+      
+      const response = await fetch(`http://localhost:8000/api/upload-audio`, {
+        method: 'POST',
+        body: formData
+      })
+      
+      if (response.ok) {
+        const result = await response.json()
+        console.log('Audio file uploaded successfully:', result)
+        return result
+      } else {
+        console.error('Failed to upload audio file:', response.statusText)
+        throw new Error('Upload failed')
+      }
+    } catch (error) {
+      console.error('Error uploading audio file:', error)
+      throw error
+    }
+  }
+
+  const handleFinishRecording = async () => {
+    await stopRecording()
     // Navigate to review transcript with the recorded data
     const caseData = {
       id: '39298',
@@ -746,38 +789,20 @@ const StartInterrogation = ({ onNavigate }) => {
                 Start Recording
               </button>
             ) : (
-              <>
-                <button
-                  onClick={stopRecording}
-                  className="btn btn-danger"
-                  style={{ 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    gap: '8px',
-                    padding: '12px 24px',
-                    fontSize: '16px',
-                    fontWeight: '600'
-                  }}
-                >
-                  <Square size={20} />
-                  Stop Recording
-                </button>
-                
-                <button
-                  onClick={togglePause}
-                  className="btn btn-secondary"
-                  style={{ 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    gap: '8px',
-                    padding: '12px 24px',
-                    fontSize: '16px'
-                  }}
-                >
-                  {isPaused ? <Play size={20} /> : <Pause size={20} />}
-                  {isPaused ? 'Resume' : 'Pause'}
-                </button>
-              </>
+              <button
+                onClick={togglePause}
+                className="btn btn-secondary"
+                style={{ 
+                  display: 'flex', 
+                  alignItems: 'center', 
+                  gap: '8px',
+                  padding: '12px 24px',
+                  fontSize: '16px'
+                }}
+              >
+                {isPaused ? <Play size={20} /> : <Pause size={20} />}
+                {isPaused ? 'Resume' : 'Pause'}
+              </button>
             )}
           </div>
 
@@ -941,15 +966,19 @@ const StartInterrogation = ({ onNavigate }) => {
             marginTop: '32px'
           }}>
             <button
-              onClick={handleFinishRecording}
-              className="btn btn-success"
+              onClick={stopRecording}
+              className="btn btn-danger"
               style={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '8px',
                 padding: '12px 24px',
                 fontSize: '16px',
                 fontWeight: '600'
               }}
             >
-              Finish Recording & Review
+              <Square size={20} />
+              Stop Recording
             </button>
           </div>
         )}

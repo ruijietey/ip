@@ -21,6 +21,7 @@ class Recording(Base):
     id = Column(Integer, primary_key=True, index=True)
     case_id = Column(Integer, ForeignKey("cases.id"))
     file_path = Column(String)
+    audio_file_path = Column(String)  # Path to the actual audio file
     duration = Column(Float)  # in seconds
     created_at = Column(DateTime, default=datetime.utcnow)
     status = Column(String, default="pending")  # pending, completed

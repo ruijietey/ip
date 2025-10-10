@@ -1,4 +1,4 @@
-from fastapi import FastAPI, WebSocket, Depends, HTTPException
+from fastapi import FastAPI, WebSocket, Depends, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -6,6 +6,9 @@ from database import get_db, create_tables
 from models import Case, Recording, Transcript
 from simple_websocket import simple_websocket_endpoint
 import uvicorn
+import os
+import uuid
+from datetime import datetime
 
 # Create FastAPI app
 app = FastAPI(title="Police Interrogation System API", version="1.0.0")
@@ -128,6 +131,53 @@ async def create_case(case_data: dict, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(case)
     return case
+
+@app.post("/api/upload-audio")
+async def upload_audio(
+    audio: UploadFile = File(...),
+    case_id: str = Form(...),
+    recording_id: str = Form(...),
+    duration: int = Form(...),
+    db: Session = Depends(get_db)
+):
+    """Upload audio file for a recording"""
+    try:
+        # Create uploads directory if it doesn't exist
+        upload_dir = f"uploads/{case_id}"
+        os.makedirs(upload_dir, exist_ok=True)
+        
+        # Generate unique filename
+        file_extension = audio.filename.split('.')[-1] if '.' in audio.filename else 'webm'
+        filename = f"{recording_id}_{int(datetime.now().timestamp())}.{file_extension}"
+        file_path = os.path.join(upload_dir, filename)
+        
+        # Save the file
+        with open(file_path, "wb") as buffer:
+            content = await audio.read()
+            buffer.write(content)
+        
+        # Update recording in database with file path
+        recording = db.query(Recording).filter(Recording.id == recording_id).first()
+        if recording:
+            recording.audio_file_path = file_path
+            recording.duration = duration
+            db.commit()
+            print(f"✅ Audio file saved: {file_path}")
+        else:
+            print(f"⚠️ Recording {recording_id} not found in database")
+        
+        return {
+            "message": "Audio file uploaded successfully",
+            "file_path": file_path,
+            "recording_id": recording_id,
+            "case_id": case_id,
+            "duration": duration,
+            "file_size": len(content)
+        }
+        
+    except Exception as e:
+        print(f"❌ Error uploading audio: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to upload audio: {str(e)}")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
